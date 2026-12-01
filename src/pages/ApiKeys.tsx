@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useRef } from 'react'
 import CreateApiKeyModal from '../components/api-keys/CreateApiKeyModal'
 import KeyRow from '../components/api-keys/KeyRow'
 import RotationReminderBanner from '../components/api-keys/RotationReminderBanner'
@@ -88,6 +88,7 @@ export default function ApiKeys() {
   const [mintedOnce, setMintedOnce] = useState<null | { keyId: string; fullKey: string }>(null)
   const [detailKey, setDetailKey] = useState<ApiKey | null>(null)
   const { addToast } = useToast()
+  const mintedKeyRef = useRef<HTMLDivElement>(null)
   const revokeMutation = useMutation<string, ApiKeyStatus>({
     mutationKey: 'api-key-revoke',
     mutationFn: async (id) => {
@@ -237,6 +238,7 @@ export default function ApiKeys() {
               }}
             >
               <div
+                ref={mintedKeyRef}
                 style={{
                   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
                   padding: '0.75rem 0.9rem',
@@ -255,7 +257,19 @@ export default function ApiKeys() {
                 className="app-button app-button-primary"
                 style={{ width: 'auto' }}
                 onClick={async () => {
-                  await navigator.clipboard.writeText(mintedOnce?.fullKey ?? '')
+                  const ok = await copyToClipboard(mintedOnce?.fullKey ?? '')
+                  if (!ok) {
+                    addToast('Failed to copy key. Please copy it manually.', 'error')
+                    // Select the key text so the user can copy manually
+                    const range = document.createRange()
+                    const keyEl = mintedKeyRef.current
+                    if (keyEl) {
+                      range.selectNodeContents(keyEl)
+                      const sel = window.getSelection()
+                      sel?.removeAllRanges()
+                      sel?.addRange(range)
+                    }
+                  }
                 }}
                 aria-label="Copy newly created API key"
               >
@@ -299,11 +313,6 @@ export default function ApiKeys() {
                       sortedKeys.filter((item) => item.status === 'active' && item.scopes.includes('admin')).length === 1
                     }
                     onRotate={handleRotate}
-                    onRevoke={(id) => {
-                      saveSnooze(id)
-                      setKeys((prev) => prev.map((k) => (k.id === id ? { ...k, status: 'revoked' } : k)))
-                      setMintedOnce(null)
-                    }}
                     onRevoke={(id) => void revokeMutation.mutate(id)}
                     onRevoke={handleRevoke}
                     onDetails={setDetailKey}

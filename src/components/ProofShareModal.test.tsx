@@ -180,4 +180,25 @@ describe('ProofShareModal', () => {
       expect(screen.getByText(/Copied!/i)).toBeInTheDocument()
     })
   })
+
+  it('shows error toast and selects input when clipboard write is rejected', async () => {
+    Object.assign(navigator, {
+      clipboard: {
+        writeText: vi.fn().mockRejectedValue(new Error('NotAllowedError')),
+      },
+    })
+    renderModal()
+    fireEvent.click(screen.getByText('Generate Link'))
+
+    const linkInput = screen.getByLabelText('Generated link') as HTMLInputElement
+    const selectSpy = vi.spyOn(linkInput, 'select')
+
+    const copyBtn = screen.getByRole('button', { name: /Copy Link/i })
+    fireEvent.click(copyBtn)
+
+    await waitFor(() => {
+      expect(screen.getByText(/Failed to copy link\. Please copy it manually\./i)).toBeInTheDocument()
+    })
+    expect(selectSpy).toHaveBeenCalled()
+  })
 })
