@@ -1,9 +1,7 @@
 import { createContext, useContext, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useBlocker, useLocation, useNavigate } from 'react-router-dom'
-import { useIntl } from 'react-intl'
 import LocalePickerField from '../components/LocalePicker/LocalePickerField'
-import AuditLogTimeline, { type AuditLogEntry } from '../components/audit-log/AuditLogTimeline'
-import { auditLogApi } from '../services/auditLogApi'
+import AuditLogPanel from '../components/audit-log/AuditLogPanel'
 import TokensExport from '../components/tokens/TokensExport'
 import TokensDiffViewer from '../components/tokens/TokensDiffViewer'
 import A11yAuditPanel from '../components/a11y/A11yAuditPanel'
@@ -48,8 +46,6 @@ import { generateRecoveryCodes } from '../services/mockAuth'
 const TABS = [
   { id: "profile", label: "Profile" },
   { id: "notifications", label: "Notifications" },
-  { id: "appearance", label: "Appearance" },
-  { id: "team", label: "Team" },
   { id: "integrations", label: "Integrations" },
   { id: "webhooks", label: "Webhooks" },
   { id: "api-keys", label: "API Keys" },
@@ -57,7 +53,6 @@ const TABS = [
   { id: "billing", label: "Billing" },
   { id: "security", label: "Security" },
   { id: "audit-log", label: "Audit Log" },
-  { id: "a11y-audit", label: "Accessibility" },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id']
@@ -2687,85 +2682,6 @@ function TokensPanel() {
   );
 }
 
-const MOCK_AUDIT_ENTRIES: AuditLogEntry[] = [
-  {
-    id: "1",
-    timestamp: "2026-07-28T08:12:00Z",
-    event: "Attestation completed",
-    details: "Merkle root: 0x7f...3a",
-  },
-  {
-    id: "2",
-    timestamp: "2026-07-28T08:14:00Z",
-    event: "Attestation completed",
-    details: "Merkle root: 0x7f...3a",
-  },
-  {
-    id: "3",
-    timestamp: "2026-07-28T08:15:00Z",
-    event: "Attestation completed",
-    details: "Merkle root: 0x7f...3a",
-  },
-  {
-    id: "4",
-    timestamp: "2026-07-28T09:00:00Z",
-    event: "Revenue source connected",
-    details: "Provider: Stripe",
-  },
-  {
-    id: "5",
-    timestamp: "2026-07-27T14:30:00Z",
-    event: "Attestation failed",
-    details: "Timeout after 30s",
-  },
-  {
-    id: "6",
-    timestamp: "2026-07-27T14:31:00Z",
-    event: "Attestation failed",
-    details: "Timeout after 30s",
-  },
-  {
-    id: "7",
-    timestamp: "2026-07-27T14:32:00Z",
-    event: "Attestation failed",
-    details: "Timeout after 30s",
-  },
-  {
-    id: "8",
-    timestamp: "2026-07-27T14:33:00Z",
-    event: "Attestation failed",
-    details: "Timeout after 30s",
-  },
-  {
-    id: "9",
-    timestamp: "2026-07-26T10:00:00Z",
-    event: "API key rotated",
-  },
-];
-
-function AuditLogPanel() {
-  const intl = useIntl();
-  const handleFetchDetail = useCallback(async (id: string) => {
-    return auditLogApi.getAuditEventDetail(id);
-  }, []);
-  return (
-    <div>
-      <h2>{intl.formatMessage({ id: 'auditLog.filters.title', defaultMessage: 'Audit Log' })}</h2>
-      <p style={{ color: "var(--muted)" }}>
-        Recent activity for this workspace. Click any event to view full
-        request/response detail. In compact density mode, identical consecutive
-        events are grouped by day and collapsed into summary badges.
-      </p>
-      <div style={{ marginTop: "1.5rem", maxWidth: 800 }}>
-        <AuditLogTimeline
-          entries={MOCK_AUDIT_ENTRIES}
-          onFetchDetail={handleFetchDetail}
-        />
-      </div>
-    </div>
-  );
-}
-
 type TeamRole = "owner" | "admin" | "billing" | "member";
 type MemberStatus = "active" | "pending" | "disabled";
 type InviteStatus = "pending" | "expired";
@@ -5049,10 +4965,7 @@ function AppearancePanel() {
 
 const PANELS: Record<TabId, () => JSX.Element> = {
   profile: ProfilePanel,
-  business: BusinessProfilePanel,
   notifications: NotificationsPanel,
-  appearance: AppearancePanel,
-  team: TeamPanel,
   integrations: SettingsIntegrationsPanel,
   webhooks: WebhooksPanel,
   "api-keys": ApiKeysPanel,
@@ -5060,7 +4973,6 @@ const PANELS: Record<TabId, () => JSX.Element> = {
   billing: BillingPanel,
   security: SecurityPanel,
   "audit-log": AuditLogPanel,
-  "a11y-audit": () => <A11yAuditPanel />,
 };
 
 // ─── Unsaved Changes Navigation Guard ─────────────────────────────────────────
@@ -5101,9 +5013,7 @@ export default function Settings() {
   );
   const [pendingLeave, setPendingLeave] = useState<LeaveAction | null>(null);
   const [leaveSaveError, setLeaveSaveError] = useState<string | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const sheetRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const srAnnounceRef = useRef<HTMLDivElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
@@ -5204,18 +5114,6 @@ export default function Settings() {
     }
   }, [location.hash, activeTab, pageState.anyDirty]);
 
-  useEffect(() => {
-    if (!sheetOpen) return
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSheetOpen(false)
-        document.getElementById('settings-sheet-trigger')?.focus()
-      }
-    }
-    document.addEventListener('keydown', handleKey)
-    return () => document.removeEventListener('keydown', handleKey)
-  }, [sheetOpen])
-
   const selectTab = useCallback(
     (id: TabId) => {
       if (id === activeTab) return;
@@ -5257,7 +5155,6 @@ export default function Settings() {
     [selectTab],
   );
 
-  const activeLabel = TABS.find((t) => t.id === activeTab)?.label ?? 'Settings'
   const dirtyTabLabels: string[] = [];
   const Panel = PANELS[activeTab]
 
@@ -5274,102 +5171,30 @@ export default function Settings() {
         />
         <h1 style={{ marginTop: 0 }}>Settings</h1>
 
-      {/* Mobile: bottom-sheet trigger */}
-      <button
-        id="settings-sheet-trigger"
-        type="button"
+      {/* Mobile: native select for tab switching */}
+      <select
+        aria-label="Settings section"
+        value={activeTab}
+        onChange={(e) => selectTab(e.target.value as TabId)}
         className="settings-tab-select"
-        aria-haspopup="listbox"
-        aria-expanded={sheetOpen}
-        onClick={() => setSheetOpen(true)}
         style={{
           width: "100%",
           padding: "0.6rem 0.8rem",
           borderRadius: 8,
-          border: '1px solid var(--border)',
-          background: 'var(--surface-strong)',
-          color: 'var(--text)',
-          fontSize: '0.95rem',
-          marginBottom: '1.5rem',
-          textAlign: 'left',
-          cursor: 'pointer',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
+          border: "1px solid var(--border)",
+          background: "var(--surface-strong)",
+          color: "var(--text)",
+          fontSize: "0.95rem",
+          marginBottom: "1.5rem",
+          cursor: "pointer",
         }}
       >
-        <span>{activeLabel}</span>
-        <span aria-hidden="true" style={{ fontSize: '0.8rem' }}>▼</span>
-      </button>
-
-      {/* Bottom sheet */}
-      {sheetOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Settings sections"
-          ref={sheetRef}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 1000,
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'flex-end',
-          }}
-        >
-          <div
-            aria-hidden="true"
-            onClick={() => setSheetOpen(false)}
-            style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)' }}
-          />
-          <div
-            style={{
-              position: 'relative',
-              background: 'var(--surface)',
-              borderTopLeftRadius: 16,
-              borderTopRightRadius: 16,
-              padding: '1rem 0 2rem',
-              maxHeight: '70vh',
-              overflowY: 'auto',
-              animation: 'slideUp 0.2s ease-out',
-            }}
-          >
-            <div
-              style={{
-                width: 40,
-                height: 4,
-                background: 'var(--border)',
-                borderRadius: 2,
-                margin: '0 auto 1rem',
-              }}
-            />
-            <ul role="listbox" aria-label="Settings sections" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-              {TABS.map((tab) => (
-                <li key={tab.id} role="option" aria-selected={tab.id === activeTab}>
-                  <button
-                    type="button"
-                    onClick={() => { selectTab(tab.id); setSheetOpen(false) }}
-                    style={{
-                      width: '100%',
-                      padding: '0.8rem 1.2rem',
-                      border: 'none',
-                      background: tab.id === activeTab ? 'var(--surface-strong)' : 'transparent',
-                      color: tab.id === activeTab ? 'var(--accent)' : 'var(--text)',
-                      fontSize: '1rem',
-                      fontWeight: tab.id === activeTab ? 600 : 400,
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {tab.label}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
+        {TABS.map((tab) => (
+          <option key={tab.id} value={tab.id}>
+            {tab.label}
+          </option>
+        ))}
+      </select>
 
       {/* Desktop: tablist */}
         <div

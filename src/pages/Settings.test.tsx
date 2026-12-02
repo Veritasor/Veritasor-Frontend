@@ -12,10 +12,10 @@
 
 import { createMemoryRouter, Link, RouterProvider } from 'react-router-dom'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest'
 import { LocaleProvider } from '../i18n/provider'
 import { LOCALE_STORAGE_KEY } from '../i18n/config'
-import { auditLogApi } from '../services/auditLogApi'
+import { auditLogApi, MOCK_AUDIT_DETAILS } from '../services/auditLogApi'
 import Settings from '../pages/Settings'
 import {
   addNotification,
@@ -23,6 +23,22 @@ import {
   getNotifications,
   resetNotificationsStore,
 } from '../store/notificationsStore'
+
+// Provide an immediate-resolve mock for listEvents so the AuditLogPanel
+// renders entries without waiting for the real 80 ms simulated delay.
+function mockListEventsImmediate() {
+  vi.spyOn(auditLogApi, 'listEvents').mockImplementation(async (opts) => {
+    if (opts?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    const items = Object.values(MOCK_AUDIT_DETAILS).map(
+      ({ id, timestamp, event, details, severity }) => ({
+        id, timestamp, event,
+        ...(details !== undefined ? { details } : {}),
+        ...(severity !== undefined ? { severity } : {}),
+      }),
+    )
+    return { items, nextCursor: undefined, total: items.length }
+  })
+}
 
 function renderSettings(hash = '') {
   const router = createMemoryRouter([
@@ -59,14 +75,14 @@ describe('Settings — rendering', () => {
     expect(screen.getByRole('tablist', { name: /settings tabs/i })).toBeInTheDocument()
   })
 
-  it('renders all 8 tabs', () => {
+  it('renders all 9 tabs', () => {
     renderSettings()
-    expect(screen.getAllByRole('tab')).toHaveLength(8)
+    expect(screen.getAllByRole('tab')).toHaveLength(9)
   })
 
-  it('renders all 8 tab panels (including hidden)', () => {
+  it('renders all 9 tab panels (including hidden)', () => {
     renderSettings()
-    expect(screen.getAllByRole('tabpanel', { hidden: true })).toHaveLength(8)
+    expect(screen.getAllByRole('tabpanel', { hidden: true })).toHaveLength(9)
   })
 
   it('renders a select for mobile collapse', () => {
@@ -336,11 +352,11 @@ describe('Settings — mobile select', () => {
     expect(select.value).toBe('profile')
   })
 
-  it('select options include all 8 tabs', () => {
+  it('select options include all 9 tabs', () => {
     renderSettings()
     const select = screen.getByRole('combobox', { name: /settings section/i })
     const options = Array.from((select as HTMLSelectElement).options)
-    expect(options).toHaveLength(8)
+    expect(options).toHaveLength(9)
   })
 })
 
@@ -449,14 +465,16 @@ describe('Settings — panel content', () => {
     expect(screen.getByText(/sign out of all other sessions/i)).toBeInTheDocument()
   })
 
-  it('Audit Log panel contains a log role element', () => {
+  it('Audit Log panel contains a log role element', async () => {
+    mockListEventsImmediate()
     renderSettings('#audit-log')
-    expect(screen.getByRole('log', { name: /audit log timeline/i })).toBeInTheDocument()
+    expect(await screen.findByRole('log', { name: /audit log timeline/i })).toBeInTheDocument()
   })
 
-  it('Audit Log panel shows audit entries', () => {
+  it('Audit Log panel shows audit entries', async () => {
+    mockListEventsImmediate()
     renderSettings('#audit-log')
-    const entries = screen.getAllByText('Attestation completed')
+    const entries = await screen.findAllByText('Attestation completed')
     expect(entries.length).toBeGreaterThan(0)
   })
 })
@@ -577,6 +595,7 @@ describe('Settings — Audit Log panel', () => {
   })
 
   it('translates the Audit Log heading when the locale changes', () => {
+    mockListEventsImmediate()
     window.localStorage.setItem(LOCALE_STORAGE_KEY, 'es')
     const { unmount } = renderSettings('#audit-log')
     expect(screen.getByRole('heading', { level: 2, name: 'Registro de auditoría' })).toBeInTheDocument()
@@ -588,16 +607,17 @@ describe('Settings — Audit Log panel', () => {
   })
 
   it('fetches audit event detail via auditLogApi and opens the detail drawer', async () => {
-    const spy = vi.spyOn(auditLogApi, 'getAuditEventDetail')
+    mockListEventsImmediate()
+    const spy = vi.spyOn(auditLogApi, 'getEvent')
     renderSettings('#audit-log')
 
-    const eventButtons = screen.getAllByRole('button', { name: /attestation completed/i })
+    const eventButtons = await screen.findAllByRole('button', { name: /attestation completed/i })
     fireEvent.click(eventButtons[0])
 
-    expect(spy).toHaveBeenCalledWith('1')
+    expect(spy).toHaveBeenCalledWith('1', expect.any(Object))
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
     })
-    expect(screen.getByText('joel@example.com')).toBeInTheDocument()
+    expect(screen.getAllByText('joel@example.com').length).toBeGreaterThan(0)
   })
 })

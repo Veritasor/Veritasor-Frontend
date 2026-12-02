@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import AuditLogDetailDrawer from './AuditLogDetailDrawer'
 import type { AuditLogEntryDetail } from './AuditLogDetailDrawer'
@@ -155,23 +155,20 @@ describe('AuditLogDetailDrawer', () => {
   })
 
   it('copies text when copy button is clicked', async () => {
-    // Mock clipboard
     Object.assign(navigator, {
-      clipboard: {
-        writeText: vi.fn().mockResolvedValue(undefined),
-      },
+      clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
     })
-    
+
     render(<AuditLogDetailDrawer entry={fullEntry} onClose={mockOnClose} />)
-    
+
     const copyBtns = screen.getAllByRole('button', { name: /Copy/i })
     expect(copyBtns.length).toBeGreaterThan(0)
-    
-    // Click the first copy button (request payload)
-    fireEvent.click(copyBtns[0])
-    
+
+    await act(async () => {
+      fireEvent.click(copyBtns[0])
+    })
+
     expect(navigator.clipboard.writeText).toHaveBeenCalled()
-    // It should change to "Copied"
     expect(screen.getByRole('button', { name: /copied/i })).toBeInTheDocument()
   })
 })
