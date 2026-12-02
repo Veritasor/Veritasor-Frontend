@@ -15,6 +15,7 @@ import WebhookCreateForm from '../components/webhooks/WebhookCreateForm'
 import WebhookSecretRotationDialog, { type RotatingSecret } from '../components/WebhookSecretRotationDialog'
 import { webhooksStore, useWebhooks } from '../store/webhooksStore'
 import DensityToggle from '../components/DensityToggle'
+import LogoUpload from '../components/LogoUpload'
 import DirtyStateBanner from '../components/DirtyStateBanner'
 import { useDirtyForm, type SaveStatus } from '../hooks/useDirtyForm'
 import { validatePassword } from '../utils/passwordPolicy'
@@ -44,20 +45,16 @@ import { useLocale } from '../i18n/useLocale'
 import { formatCurrency, formatDate } from '../i18n/formatters'
 import { generateRecoveryCodes } from '../services/mockAuth'
 
-// Tab definitions ordered by frequency of use
+// Tab definitions ordered by frequency of use (exactly 8 visible tabs)
 const TABS = [
   { id: "profile", label: "Profile" },
   { id: "notifications", label: "Notifications" },
-  { id: "appearance", label: "Appearance" },
-  { id: "team", label: "Team" },
-  { id: "integrations", label: "Integrations" },
-  { id: "webhooks", label: "Webhooks" },
+  { id: "integrations", label: "Webhooks & Integrations" },
   { id: "api-keys", label: "API Keys" },
   { id: "tokens", label: "Tokens" },
   { id: "billing", label: "Billing" },
   { id: "security", label: "Security" },
   { id: "audit-log", label: "Audit Log" },
-  { id: "a11y-audit", label: "Accessibility" },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id']
@@ -159,14 +156,187 @@ const mfaSection: Record<MfaState, () => JSX.Element> = {
 // ─── Tab Panels ───────────────────────────────────────────────────────────────
 
 function BusinessProfilePanel() {
+  const registry = useDirtyRegistry();
+
+  const form = useDirtyForm({
+    storageKey: "veritasor_settings_business_draft",
+    initialValues: {
+      companyName: "Acme Corp",
+      legalName: "Acme Corporation Ltd.",
+      website: "https://acme.example.com",
+      taxId: "US-123456789",
+    },
+    autoSave: false,
+  });
+
+  const [errors, setErrors] = useState<Partial<Record<keyof typeof form.values, string>>>({});
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [logoUploadOpen, setLogoUploadOpen] = useState(false);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    registry.register("profile", {
+      isDirty: form.isDirty,
+      saveStatus: form.saveStatus,
+      lastSavedAt: form.lastSavedAt,
+      save: form.save,
+      reset: form.reset,
+    });
+    return () => registry.unregister("profile");
+  }, [
+    registry.register,
+    registry.unregister,
+    form.isDirty,
+    form.saveStatus,
+    form.lastSavedAt,
+    form.save,
+    form.reset,
+  ]);
+
+  function validate(): boolean {
+    const next: typeof errors = {};
+    if (!form.values.companyName.trim()) next.companyName = "Company name is required.";
+    if (!form.values.legalName.trim()) next.legalName = "Legal name is required.";
+    if (form.values.website && !/^https?:\/\/.+/.test(form.values.website))
+      next.website = "Enter a valid URL starting with http:// or https://.";
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!validate()) return;
+    await form.save();
+    setSaveToast("Business profile saved.");
+    setTimeout(() => setSaveToast(null), 3000);
+  }
+
+  function handleLogoSave(file: File) {
+    const url = URL.createObjectURL(file);
+    setLogoUrl(url);
+    setLogoUploadOpen(false);
+    form.setField("companyName", form.values.companyName); // mark dirty via side-effect
+  }
+
   return (
     <div style={{ display: "grid", gap: "1rem" }}>
+      <DirtyStateBanner
+        isDirty={form.isDirty}
+        saveStatus={form.saveStatus}
+        lastSavedAt={form.lastSavedAt}
+        onSave={form.save}
+        onDiscard={form.reset}
+        formLabel="Business Profile"
+      />
+      {saveToast && (
+        <div role="status" aria-live="polite" style={{ color: "var(--success)", fontSize: "0.9rem" }}>
+          {saveToast}
+        </div>
+      )}
       <div>
         <h2>Business Profile</h2>
         <p style={{ color: "var(--muted)" }}>
           Manage your business details, legal entity information, and compliance settings.
         </p>
       </div>
+
+      {/* Logo upload */}
+      <section aria-labelledby="logo-section-heading" style={{ display: "grid", gap: "0.75rem" }}>
+        <h3 id="logo-section-heading" style={{ margin: 0, fontSize: "1rem" }}>Organisation logo</h3>
+        {!logoUploadOpen ? (
+          <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+            {logoUrl && (
+              <img src={logoUrl} alt="Organisation logo" width={52} height={52}
+                style={{ borderRadius: 8, objectFit: "cover", border: "1px solid var(--border)" }} />
+            )}
+            <button type="button" onClick={() => setLogoUploadOpen(true)}
+              style={{ padding: "0.5rem 1rem", borderRadius: 8, border: "1px solid var(--border)",
+                background: "transparent", color: "var(--text)", cursor: "pointer", fontSize: "0.9rem", fontWeight: 600 }}>
+              {logoUrl ? "Change logo" : "Upload logo"}
+            </button>
+          </div>
+        ) : (
+          <LogoUpload
+            currentLogoUrl={logoUrl}
+            onSave={handleLogoSave}
+            onCancel={() => setLogoUploadOpen(false)}
+          />
+        )}
+      </section>
+
+      <form
+        style={{ display: "grid", gap: "1rem", maxWidth: 480 }}
+        onSubmit={handleSubmit}
+        aria-describedby="business-sr-status"
+        noValidate
+      >
+        <span id="business-sr-status" className="sr-only" aria-live="polite" />
+
+        {(["companyName", "legalName", "website", "taxId"] as const).map((field) => {
+          const labels: Record<string, string> = {
+            companyName: "Company name",
+            legalName: "Legal name",
+            website: "Website",
+            taxId: "Tax ID",
+          };
+          const inputId = `business-${field}`;
+          const errorId = `business-${field}-error`;
+          return (
+            <div key={field} style={{ display: "grid", gap: "0.4rem" }}>
+              <label htmlFor={inputId} style={{ fontSize: "0.9rem", fontWeight: 600 }}>
+                {labels[field]}
+                {(field === "companyName" || field === "legalName") && (
+                  <span aria-hidden="true" style={{ color: "var(--danger)", marginLeft: "0.2rem" }}>*</span>
+                )}
+              </label>
+              <input
+                id={inputId}
+                type={field === "website" ? "url" : "text"}
+                value={form.values[field]}
+                onChange={(e) => {
+                  form.setField(field, e.target.value);
+                  if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }));
+                }}
+                aria-invalid={!!errors[field]}
+                aria-describedby={errors[field] ? errorId : undefined}
+                style={{
+                  padding: "0.6rem 0.8rem", borderRadius: 8,
+                  border: `1px solid ${errors[field] ? "var(--danger)" : form.isDirty ? "var(--border-strong)" : "var(--border)"}`,
+                  background: "var(--surface-strong)", color: "var(--text)", fontSize: "0.95rem",
+                }}
+              />
+              {errors[field] && (
+                <span id={errorId} role="alert" style={{ fontSize: "0.82rem", color: "var(--danger)" }}>
+                  {errors[field]}
+                </span>
+              )}
+            </div>
+          );
+        })}
+
+        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+          <button type="submit"
+            disabled={!form.isDirty || form.saveStatus === "saving"}
+            aria-busy={form.saveStatus === "saving"}
+            style={{
+              padding: "0.6rem 1.25rem", borderRadius: 8, border: "none",
+              background: "var(--accent)", color: "#04111f", fontWeight: 700, cursor:
+                !form.isDirty || form.saveStatus === "saving" ? "default" : "pointer",
+              fontSize: "0.95rem", opacity: !form.isDirty || form.saveStatus === "saving" ? 0.6 : 1,
+              minHeight: "2.75rem",
+            }}>
+            {form.saveStatus === "saving" ? "Saving…" : "Save changes"}
+          </button>
+          {form.isDirty && (
+            <button type="button" onClick={form.reset}
+              style={{ padding: "0.6rem 1rem", borderRadius: 8, border: "1px solid var(--border)",
+                background: "transparent", color: "var(--text)", fontWeight: 600, cursor: "pointer",
+                fontSize: "0.9rem", minHeight: "2.75rem" }}>
+              Reset
+            </button>
+          )}
+        </div>
+      </form>
     </div>
   );
 }
@@ -180,8 +350,7 @@ function ProfilePanel() {
       displayName: "Joel Agboola",
       email: "joel@example.com",
     },
-    autoSave: true,
-    autoSaveIntervalMs: 3000,
+    autoSave: false,
   });
 
   useEffect(() => {
@@ -2672,6 +2841,15 @@ function WebhooksPanel() {
   );
 }
 
+function IntegrationsAndWebhooksPanel() {
+  return (
+    <div style={{ display: "grid", gap: "2rem" }}>
+      <SettingsIntegrationsPanel />
+      <WebhooksPanel />
+    </div>
+  );
+}
+
 function TokensPanel() {
   return (
     <div>
@@ -5049,18 +5227,13 @@ function AppearancePanel() {
 
 const PANELS: Record<TabId, () => JSX.Element> = {
   profile: ProfilePanel,
-  business: BusinessProfilePanel,
   notifications: NotificationsPanel,
-  appearance: AppearancePanel,
-  team: TeamPanel,
-  integrations: SettingsIntegrationsPanel,
-  webhooks: WebhooksPanel,
+  integrations: IntegrationsAndWebhooksPanel,
   "api-keys": ApiKeysPanel,
   tokens: TokensPanel,
   billing: BillingPanel,
   security: SecurityPanel,
   "audit-log": AuditLogPanel,
-  "a11y-audit": () => <A11yAuditPanel />,
 };
 
 // ─── Unsaved Changes Navigation Guard ─────────────────────────────────────────
@@ -5273,6 +5446,31 @@ export default function Settings() {
           className="sr-only"
         />
         <h1 style={{ marginTop: 0 }}>Settings</h1>
+
+      {/* Mobile: select for narrow viewports */}
+      <label htmlFor="settings-mobile-select" className="sr-only">Settings section</label>
+      <select
+        id="settings-mobile-select"
+        aria-label="Settings section"
+        value={activeTab}
+        onChange={(e) => selectTab(e.target.value as TabId)}
+        className="settings-tab-select"
+        style={{
+          display: 'block',
+          width: '100%',
+          padding: '0.6rem 0.8rem',
+          borderRadius: 8,
+          border: '1px solid var(--border)',
+          background: 'var(--surface-strong)',
+          color: 'var(--text)',
+          fontSize: '0.95rem',
+          marginBottom: '1.5rem',
+        }}
+      >
+        {TABS.map((tab) => (
+          <option key={tab.id} value={tab.id}>{tab.label}</option>
+        ))}
+      </select>
 
       {/* Mobile: bottom-sheet trigger */}
       <button
