@@ -1,6 +1,10 @@
+import type { AuditLogEntry } from '../components/audit-log/AuditLogTimeline'
 import type { AuditLogEntryDetail } from '../components/audit-log/AuditLogDetailDrawer'
+import { filterAuditLogEntries, type FilterState } from '../utils/auditLogFilters'
 
 export const DEFAULT_AUDIT_DETAIL_LATENCY_MS = 120
+export const DEFAULT_AUDIT_LIST_LATENCY_MS = 80
+export const AUDIT_PAGE_SIZE = 25
 
 export class AuditLogNotFoundError extends Error {
   readonly status = 404
@@ -146,6 +150,80 @@ export async function getAuditEventDetail(
   return { ...detail }
 }
 
+// ─── Flat list used by listEvents ───────────────────────────────────────────
+// Derived from MOCK_AUDIT_DETAILS so ids, timestamps and severities are
+// consistent; we just strip the detail-only fields for the list view.
+
+const MOCK_AUDIT_ENTRIES_ALL: AuditLogEntry[] = Object.values(MOCK_AUDIT_DETAILS).map(
+  ({ id, timestamp, event, details, severity }) => ({
+    id,
+    timestamp,
+    event,
+    ...(details !== undefined ? { details } : {}),
+    ...(severity !== undefined ? { severity } : {}),
+  }),
+)
+
+// ─── Pagination ──────────────────────────────────────────────────────────────
+
+export interface ListEventsOptions {
+  filters?: Partial<FilterState>
+  /** Opaque cursor returned from a previous page; pass undefined for the first page. */
+  cursor?: string | undefined
+  pageSize?: number
+  delayMs?: number
+  signal?: AbortSignal
+}
+
+export interface AuditLogPage {
+  items: AuditLogEntry[]
+  /** Cursor for the next page; undefined when there are no more pages. */
+  nextCursor: string | undefined
+  total: number
+}
+
+export async function listEvents(options: ListEventsOptions = {}): Promise<AuditLogPage> {
+  const {
+    filters,
+    cursor,
+    pageSize = AUDIT_PAGE_SIZE,
+    delayMs = DEFAULT_AUDIT_LIST_LATENCY_MS,
+    signal,
+  } = options
+
+  await wait(delayMs, signal)
+
+  const filtered = filterAuditLogEntries(MOCK_AUDIT_ENTRIES_ALL, filters)
+  // Sort descending by timestamp (most recent first)
+  const sorted = [...filtered].sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+
+  // Cursor is the start index of the next page (base-10 encoded)
+  const startIndex = cursor !== undefined ? parseInt(cursor, 10) : 0
+  const page = sorted.slice(startIndex, startIndex + pageSize)
+  const nextStart = startIndex + pageSize
+  const nextCursor = nextStart < sorted.length ? String(nextStart) : undefined
+
+  return {
+    items: page,
+    nextCursor,
+    total: sorted.length,
+  }
+}
+
+export interface GetAuditEventOptions {
+  delayMs?: number
+  signal?: AbortSignal
+}
+
+export async function getEvent(
+  id: string,
+  options: GetAuditEventOptions = {},
+): Promise<AuditLogEntryDetail> {
+  return getAuditEventDetail(id, options)
+}
+
 export const auditLogApi = {
   getAuditEventDetail,
+  listEvents,
+  getEvent,
 }

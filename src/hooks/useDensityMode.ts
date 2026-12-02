@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect, useCallback, useRef } from "react";
+import { useState, useLayoutEffect, useCallback, useEffect, useRef } from "react";
 import { useFunctionalConsentGrant } from "../state/cookieConsent";
 import { useOptionalWorkspace } from "../state/workspace";
 import {
@@ -9,8 +9,6 @@ import {
 
 export type DensityMode = "comfortable" | "compact";
 
-const DENSITY_STORAGE_PREFIX = "veritasor_density_";
-const API_BASE = "/api/v1/preferences/density";
 const API_BASE = "/v1/preferences/density";
 
 export interface UseDensityModeOptions {
@@ -22,13 +20,14 @@ export interface UseDensityModeOptions {
  * useDensityMode — manages density preference with optimistic server persistence.
  *
  * 1. Updates localStorage and React state immediately (optimistic).
- * 2. Fires PUT /api/v1/preferences/density to persist on the server.
+ * 2. Fires PUT /v1/preferences/density to persist on the server.
  * 3. On success: no additional UI change needed.
  * 4. On failure: reverts to the previous value and calls onPersistError.
  *
- * Also reads from GET /api/v1/preferences/density on initial load (after
+ * Also reads from GET /v1/preferences/density on initial load (after
  * reading localStorage as the fast default).
  */
+
 function isDensityMode(value: unknown): value is DensityMode {
   return value === "compact" || value === "comfortable";
 }
@@ -42,7 +41,6 @@ type DensitySync = {
   controller: AbortController;
   confirmed: DensityMode;
   revision: number;
-  pending?: Promise<void>;
 };
 
 type DensityScope = {
@@ -108,6 +106,23 @@ export function useDensityMode(
     };
   }, [storageKey, effectiveWorkspace, grant]);
 
+  // Cross-tab sync: another tab writing this workspace's key updates us.
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.storageArea && event.storageArea !== localStorage) return;
+      if (event.key !== storageKey && event.key !== null) return;
+      let raw: string | null = null;
+      try {
+        raw = localStorage.getItem(storageKey);
+      } catch {
+        raw = null;
+      }
+      setDensityState(raw === "compact" ? "compact" : "comfortable");
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [storageKey]);
+
   const setDensity = useCallback(
     (mode: DensityMode) => {
       const scope = scopeRef.current;
@@ -116,35 +131,6 @@ export function useDensityMode(
       const { sync } = scope;
       if (!grant || !sync) return;
 
-      // 2. API persistence (fire-and-forget with rollback)
-      request(API_BASE, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workspace: effectiveWorkspace, density: mode }),
-      })
-        .then(async (res) => {
-          if (!res.ok) {
-            // 3. Rollback on failure
-            setDensityState(validatedPrevious);
-            try {
-              localStorage.setItem(storageKey, validatedPrevious);
-            } catch {
-              // ignore
-            }
-            onPersistErrorRef.current?.(
-              "Could not save density preference. Changes reverted.",
-            );
-          }
-          // On success, do nothing — optimistic update is already applied
-        })
-        .catch(() => {
-          // Network error — rollback
-          setDensityState(validatedPrevious);
-          try {
-            localStorage.setItem(storageKey, validatedPrevious);
-          } catch {
-            // ignore
-          }
       const { signal } = sync.controller;
       const revision = ++sync.revision;
       writeConsentStorage(storageKey, mode, grant);
@@ -173,80 +159,11 @@ export function useDensityMode(
           onPersistErrorRef.current?.(
             "Could not save density preference. Changes reverted.",
           );
-        });
-    },
-    [storageKey, effectiveWorkspace],
-  );
-
-  // Cross-tab sync: another tab writing this workspace's key updates us.
-  useEffect(() => {
-    const handleStorage = (event: StorageEvent) => {
-      if (event.storageArea && event.storageArea !== localStorage) return;
-      if (event.key !== storageKey && event.key !== null) return;
-      let raw: string | null = null;
-      try {
-        raw = localStorage.getItem(storageKey);
-      } catch {
-        raw = null;
-      }
-      setDensityState(raw === "compact" ? "compact" : "comfortable");
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, [storageKey]);
-
-  // On mount / workspace change, sync with localStorage and attempt server read
-  useEffect(() => {
-    const abortController = new AbortController();
-
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw === "compact" || raw === "comfortable") {
-        setDensityState(raw);
-      } else {
-        setDensityState("comfortable");
-        localStorage.setItem(storageKey, "comfortable");
-      }
-    } catch {
-      setDensityState("comfortable");
-    }
-
-    // Attempt to fetch server preference to sync across devices
-    fetch(`${API_BASE}?workspace=${encodeURIComponent(effectiveWorkspace)}`, {
-      method: "GET",
-      headers: { "Content-Type": "application/json" },
-      signal: abortController.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) return;
-        const data = await res.json();
-        if (
-          data?.density === "compact" ||
-          data?.density === "comfortable"
-        ) {
-          setDensityState(data.density);
-          try {
-            localStorage.setItem(storageKey, data.density);
-          } catch {
-            // ignore
-          }
         }
-      })
-      .catch((err) => {
-        if (err instanceof ApiError && err.code === "ABORTED") return;
-        // Server unavailable — keep localStorage value
-      });
       };
-
-      // Serialize saves so an older PUT cannot overwrite the latest selection.
-      const pending = sync.pending ? sync.pending.then(persist) : persist();
-      sync.pending = pending;
-      const clearPending = () => {
-        if (sync.pending === pending) sync.pending = undefined;
-      };
-      void pending.then(clearPending, clearPending);
+      void persist();
     },
-    [effectiveWorkspace, storageKey, grant],
+    [storageKey, effectiveWorkspace, grant],
   );
 
   return { density, setDensity };
