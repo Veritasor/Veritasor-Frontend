@@ -113,7 +113,18 @@ describe('WebhookPayloadViewer', () => {
     const expandAllBtn = screen.getByRole('button', { name: /expand all tree levels/i })
 
     fireEvent.click(collapseAllBtn)
+    expect(screen.queryByText(/"revenue_snapshot":/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /expand node "data"/i })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+
     fireEvent.click(expandAllBtn)
-    expect(screen.getByText(/Webhook Payload Viewer/i)).toBeInTheDocument()
+    expect(screen.getByText(/"revenue_snapshot":/i)).toBeInTheDocument()
+    expect(screen.getByText(/"gross_amount_usd":/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /collapse node "data"/i })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
   })
 })
